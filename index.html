@@ -322,6 +322,7 @@ button.link{border:0;background:none;padding:0;color:var(--pri);font:inherit;fon
 .swatch.on{box-shadow:0 0 0 3px var(--ink)}
 .course-offer{position:relative;margin-top:12px}
 .co-badge{display:inline-block;background:#fef3c7;color:#92400e;font-weight:700;font-size:13px;padding:3px 10px;border-radius:999px}
+.co-badge.soon{background:#e0e7ff;color:#3730a3}
 .plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-top:12px}
 .plan-opt{position:relative;display:flex;flex-direction:column;gap:4px;padding:14px;border:2px solid var(--line);border-radius:16px;background:var(--card,#fff)}
 .plan-opt.best{border-color:var(--coral,#f97316)}
@@ -332,6 +333,8 @@ button.link{border:0;background:none;padding:0;color:var(--pri);font:inherit;fon
 .details h3{margin:14px 0 6px}.details h4{margin:12px 0 4px}.details p{margin:6px 0}
 .dl{margin:4px 0 8px;padding-left:20px}.dl li{margin:2px 0}
 .video{position:relative;padding-top:56.25%;border-radius:14px;overflow:hidden;background:#000;margin-top:8px}
+.docview{height:min(78vh,900px);border-radius:12px;overflow:hidden;border:1px solid var(--line);background:#f3f4f6}
+.docview iframe{width:100%;height:100%;border:0}
 .video iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
 .cmod{margin-top:10px}.cmod>b{display:block;margin-bottom:4px;color:var(--muted)}
 .cl{display:flex;align-items:center;gap:10px;width:100%;text-align:left;border:1px solid var(--line);background:var(--card,#fff);border-radius:12px;padding:9px 12px;margin-bottom:5px;cursor:pointer;font:inherit;color:inherit;flex-wrap:wrap}
@@ -711,8 +714,30 @@ function num(x) { return String(Math.round(x * 100) / 100).replace('.', ','); }
 function plural(n, a, b, c) { n = Math.abs(n) % 100; var n1 = n % 10; if (n > 10 && n < 20) return c; if (n1 > 1 && n1 < 5) return b; if (n1 === 1) return a; return c; }
 
 /* Математическая запись: 3/4 → дробь, x^2 → степень, **жирный** */
+/* дроби со скобками: (x + 5)/3, x/(x − 1), (a)/(b) → двухэтажная дробь */
+function fracGroups(s) {
+  var out = '', i = 0;
+  var left = function (k) {
+    if (s[k] === ')') { var d = 0; for (var j = k; j >= i; j--) { if (s[j] === ')') d++; else if (s[j] === '(') { d--; if (!d) return [j, s.slice(j + 1, k)]; } } return null; }
+    var m = s.slice(i, k + 1).match(/[0-9a-zA-Z,√]+$/); return m ? [k + 1 - m[0].length, m[0]] : null;
+  };
+  var right = function (k) {
+    if (s[k] === '(') { var e = 0; for (var q = k; q < s.length; q++) { if (s[q] === '(') e++; else if (s[q] === ')') { e--; if (!e) return [q, s.slice(k + 1, q)]; } } return null; }
+    var n = s.slice(k).match(/^[0-9a-zA-Z,√]+/); return n ? [k + n[0].length - 1, n[0]] : null;
+  };
+  while (i < s.length) {
+    var k = s.indexOf('/', i);
+    if (k < 0) { out += s.slice(i); break; }
+    if (s[k - 1] === ')' || s[k + 1] === '(') {
+      var L = left(k - 1), R = right(k + 1);
+      if (L && R) { out += s.slice(i, L[0]) + '<span class="fr"><span>' + L[1] + '</span><span>' + R[1] + '</span></span>'; i = R[0] + 1; continue; }
+    }
+    out += s.slice(i, k + 1); i = k + 1;
+  }
+  return out;
+}
 function mathFmt(raw) {
-  var s = esc(raw);
+  var s = fracGroups(esc(raw));
   s = s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
   s = s.replace(/([0-9a-zA-Z)])\^(\{[^}]*\}|-?\d+|[a-zA-Z])/g, function (m, b, e) { return b + '<sup>' + e.replace(/[{}]/g, '') + '</sup>'; });
   s = s.replace(/(^|[^\w\/.,;&])(\d+|[a-zA-Z]{1,2})\/(\d+|[a-zA-Z]{1,2})(?![\w\/])/g, function (m, pre, a, b) {
@@ -831,7 +856,9 @@ function matsHtml(list, showPriv) {
       return '<button data-a="viewImg" data-src="' + esc(driveImg_(m.u)) + '" data-u="' + esc(m.u) + '" data-t="' + esc(m.t) + '" title="' + esc(m.t) + '"><img src="' + esc(driveImg_(m.u)) + '" alt="' + esc(m.t) + '" loading="lazy"></button>';
     }).join('') + '</div>' : '');
 }
+function driveId(u) { var m = String(u || '').match(/\/d\/([\w-]{20,})/) || String(u || '').match(/[?&]id=([\w-]{20,})/); return m && /google\.com/.test(u) ? m[1] : ''; }
 function matChip(m, showPriv) {
+  if (driveId(m.u)) return '<button class="chip' + (m.p ? ' priv' : '') + '" data-a="viewDoc" data-u="' + esc(m.u) + '" data-t="' + esc(m.t || 'Материал') + '">' + (KIND_ICON[m.k] || '📄') + ' ' + esc(m.t || 'Материал') + (m.p && showPriv ? ' 🔒' : '') + '</button>';
   return '<a class="chip' + (m.p ? ' priv' : '') + '" href="' + esc(m.u) + '" target="_blank" rel="noopener">' + (KIND_ICON[m.k] || '🔗') + ' ' + esc(m.t || 'Материал') + (m.p && showPriv ? ' 🔒' : '') + '</a>';
 }
 
@@ -1160,7 +1187,10 @@ function detailsHtml(text) {
 }
 function courseOffer(c, logged) {
   var full = logged ? c.myPrice : c.price, sub = logged ? c.mySub : c.priceSub, sv = courseSaving(full, sub);
-  var a = c.access, h = '<div class="card offer course-offer"><div class="co-badge">🎁 Первые 2 урока бесплатно</div><h3 style="margin:4px 0">' + esc(c.title) + '</h3><div class="small muted">' + esc(c.description || '') + '</div>';
+  var a = c.access, h = '<div class="card offer course-offer">' + (c.soon ? '<div class="co-badge soon">🛠 В разработке — скоро</div>' : '<div class="co-badge">🎁 Первые 2 урока бесплатно</div>') + '<h3 style="margin:4px 0">' + esc(c.title) + '</h3><div class="small muted">' + esc(c.description || '') + '</div>';
+  if (c.soon) return h + '<div class="plans"><div class="plan-opt"><small>Весь курс сразу</small><b>' + money(full) + '</b></div>' + (sub ? '<div class="plan-opt"><small>Подписка</small><b>' + money(sub) + '<span class="small">/мес</span></b></div>' : '') + '</div>' +
+    '<div class="msg info" style="margin-top:10px">Сейчас наполняем курс уроками и заданиями. Записаться можно будет, как только всё будет готово.</div>' +
+    '<div class="row" style="margin-top:10px"><button class="btn ghost" data-a="courseDetails" data-id="' + c.id + '">Подробнее о курсе</button></div></div>';
   if (a && a.active) {
     h += '<div class="msg ok" style="margin-top:10px">' + (a.plan === 'full' ? '✓ Курс оплачен — доступ навсегда' : a.stopped ? 'Подписка отменена · доступ до ' + fdate(a.until) : '✓ Подписка активна до ' + fdate(a.until)) + '</div>' +
       '<div class="row" style="margin-top:10px"><button class="btn pri" data-a="sTab" data-v="courses">Открыть курс ▶</button><button class="btn ghost" data-a="courseDetails" data-id="' + c.id + '">Подробнее</button></div></div>';
@@ -1454,7 +1484,7 @@ function settingsShop() {
     '<div class="card" style="grid-column:1/-1"><div class="row between"><h3>Прайс и каталог</h3><div class="row"><button class="btn sm" data-a="editCat" data-k="webinar">+ Вебинар (тема)</button><button class="btn sm" data-a="editCat" data-k="lesson">+ Формат занятия</button></div></div>' +
     '<table class="t"><thead><tr><th>Название</th><th class="hm">Тип</th><th class="r">Цена</th><th class="hm">Показ</th><th></th></tr></thead><tbody>' + cat.map(function (c) {
       return '<tr><td><b>' + (c.kind === 'lesson' ? fmtDot(c.id) : '') + esc(c.title) + '</b><div class="small muted">' + esc(c.description || '') + (c.kind === 'webinar' && !c.module ? ' <span class="pill warn">не указан модуль курса</span>' : '') + '</div></td><td class="hm small">' + KIND_LABEL[c.kind] + '</td>' +
-        '<td class="r money">' + money(c.price) + (Number(c.priceStudent) ? '<div class="small muted">ученикам ' + money(c.priceStudent) + '</div>' : '') + (Number(c.priceSub) ? '<div class="small muted">подписка ' + money(c.priceSub) + '/мес' + (Number(c.priceSubStudent) ? ', ученикам ' + money(c.priceSubStudent) : '') + '</div>' : '') + '</td><td class="hm">' + (c.active === 'false' ? '<span class="pill">скрыто</span>' : '✓') + '</td>' +
+        '<td class="r money">' + money(c.price) + (Number(c.priceStudent) ? '<div class="small muted">ученикам ' + money(c.priceStudent) + '</div>' : '') + (Number(c.priceSub) ? '<div class="small muted">подписка ' + money(c.priceSub) + '/мес' + (Number(c.priceSubStudent) ? ', ученикам ' + money(c.priceSubStudent) : '') + '</div>' : '') + '</td><td class="hm">' + (c.active === 'false' ? '<span class="pill">скрыто</span>' : c.active === 'soon' ? '<span class="pill blue">в разработке</span>' : '✓') + '</td>' +
         '<td class="r"><button class="btn sm" data-a="editCat" data-id="' + c.id + '">Изменить</button></td></tr>';
     }).join('') + '</tbody></table></div>';
 }
@@ -1476,7 +1506,7 @@ function catForm(c) {
     '<div class="grow"><label class="f">Модуль курса (для вебинара-темы)</label><input class="in" id="cfModule" value="' + esc(c.module || '') + '" placeholder="Модуль 3. Уравнения"></div></div>' +
     '<label class="f">«Подробнее»: программа и содержание (# заголовок, ## подзаголовок, - пункт)</label><textarea class="in" id="cfDetails" style="min-height:110px">' + esc(c.details || '') + '</textarea>' +
     '<input type="hidden" id="cfLink" value="' + esc(c.link || '') + '">' +
-    '<label class="chk"><input type="checkbox" id="cfActive"' + (c.active === 'false' ? '' : ' checked') + '> Показывать ученикам</label>' +
+    '<label class="f">Показывать ученикам</label><select class="in" id="cfActive" style="max-width:340px">' + opts([['true', 'Да, можно записаться'], ['soon', 'Показывать «В разработке» (без записи)'], ['false', 'Скрыть']], c.active || 'true') + '</select>' +
     '<div class="row between" style="margin-top:12px">' + (c.id ? '<button class="btn danger" data-a="delCat" data-id="' + c.id + '">Удалить</button>' : '<span></span>') +
     '<div class="row"><button class="btn" data-a="closeModal">Отмена</button><button class="btn pri" data-a="saveCat" data-id="' + esc(c.id || '') + '">Сохранить</button></div></div>');
 }
@@ -2669,7 +2699,7 @@ function lessonForm(l) {
 /* ---------- банк ДЗ ---------- */
 function tHomeworks(box) {
   var H = S.d.homeworks;
-  box.innerHTML = '<div class="row between"><h1>Банк ДЗ</h1><button class="btn pri" data-a="go" data-v="hwedit:new">+ Новое ДЗ</button></div>' +
+  box.innerHTML = '<div class="row between"><h1>Банк ДЗ</h1><div class="row"><button class="btn" data-a="importPack" title="Загрузить готовые ДЗ из файлов *.pack.json в папке кабинета">📦 Загрузить пакет ДЗ</button><button class="btn pri" data-a="go" data-v="hwedit:new">+ Новое ДЗ</button></div></div>' +
     '<div class="row" style="margin:10px 0"><input class="in" id="hQ" style="max-width:300px" placeholder="Поиск" value="' + esc(S.f.hQ || '') + '">' +
     '<select class="in" id="hGr" style="max-width:120px">' + opts(uniqVals(H, 'grade').map(function (g) { return [g, g + ' кл.']; }), S.f.hGr, 'Класс') + '</select>' +
     '<select class="in" id="hMo" style="max-width:150px">' + opts(uniqVals(H, 'module'), S.f.hMo, 'Модуль') + '</select></div><div id="hlist" class="card list"></div>';
@@ -2925,6 +2955,11 @@ var A = {
     var c = S.pub.catalog.filter(function (x) { return x.id === el.getAttribute('data-id'); })[0];
     courseDetails(c);
   },
+  viewDoc: function (el) {
+    var u = el.getAttribute('data-u'), id = driveId(u);
+    modal(mhead(esc(el.getAttribute('data-t'))) + '<div class="docview"><iframe src="https://drive.google.com/file/d/' + id + '/preview" allow="autoplay; fullscreen" allowfullscreen></iframe></div>' +
+      '<div class="small muted" style="margin-top:6px">Листай и увеличивай прямо здесь. <a href="' + esc(u) + '" target="_blank" rel="noopener">Открыть на весь экран ↗</a></div>', 'wide');
+  },
   openFree: function (el) { call('p_openFree', { id: el.getAttribute('data-id') }).then(courseLessonView).catch(fail); },
   openCL: function (el) {
     var x = (S.dash.course || []).filter(function (y) { return y.id === el.getAttribute('data-id'); })[0];
@@ -3027,12 +3062,21 @@ var A = {
   },
   saveCat: function (el) {
     var item = { id: el.getAttribute('data-id') || undefined, kind: $('#cfKind').value, title: $('#cfTitle').value, description: $('#cfDesc').value, price: $('#cfPrice').value, priceStudent: $('#cfPriceSt').value,
-      duration: $('#cfDur').value, capacity: $('#cfCap').value, order: $('#cfOrder').value, link: $('#cfLink').value, active: $('#cfActive').checked,
+      duration: $('#cfDur').value, capacity: $('#cfCap').value, order: $('#cfOrder').value, link: $('#cfLink').value, active: $('#cfActive').value,
       priceSub: $('#cfSub').value, priceSubStudent: $('#cfSubSt').value, details: $('#cfDetails').value, module: $('#cfModule').value, color: ($('#cfColor .on') || { getAttribute: function () { return ''; } }).getAttribute('data-c') };
     call('t_saveCatalog', { item: item }).then(function (d) { setData(d); closeModal(); renderTeacher(); toast('Прайс сохранён'); }).catch(fail);
   },
   delCat: function (el) {
     confirmBox('Удалить позицию из прайса?', 'Удалить').then(function (ok) { if (ok) call('t_deleteCatalog', { id: el.getAttribute('data-id') }).then(function (d) { setData(d); closeModal(); renderTeacher(); }).catch(fail); });
+  },
+  importPack: function (el) {
+    el.disabled = true;
+    call('t_importPack', {}).then(function (d) {
+      setData(d); renderTeacher(); var r = d.packResult || {};
+      modal(mhead('Пакет ДЗ загружен') + '<p>Новых ДЗ: <b>' + r.added + '</b>, обновлено: <b>' + r.updated + '</b>, привязано к урокам библиотеки: <b>' + r.linked + '</b>.</p>' +
+        (r.skipped ? '<div class="msg warn">Не обновлено ' + r.skipped + ' ДЗ: их уже начали решать ученики, а число заданий изменилось.</div>' : '') +
+        (r.errors && r.errors.length ? '<div class="msg bad">' + r.errors.map(esc).join('<br>') + '</div>' : ''));
+    }).catch(function (e) { el.disabled = false; fail(e); });
   },
   importForm: importForm,
   scanDrive: function (el) {
