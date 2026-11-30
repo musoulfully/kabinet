@@ -99,6 +99,9 @@ button,input,select,textarea{font:inherit;color:inherit}
 a{color:var(--blue)}
 #bar{position:fixed;top:0;left:0;height:3px;width:0;background:var(--acc);z-index:99;transition:width .3s}
 #bar.on{width:70%;transition:width 8s cubic-bezier(.1,.7,.2,1)}
+body.busy{cursor:progress}
+body.busy [data-a],body.busy button,body.busy .btn{pointer-events:none}
+body.busy .btn.pri,body.busy .btn.coral{opacity:.7}
 .wrap{max-width:1120px;margin:0 auto;padding:18px 16px 40px}
 .narrow{max-width:860px}
 .disp{font-family:var(--fh);letter-spacing:-.01em}
@@ -666,20 +669,30 @@ function store(k, v) { try { if (v === undefined) return localStorage.getItem(k)
 var pending = 0;
 function loading(d) { pending += d; document.getElementById('bar').className = pending > 0 ? 'on' : ''; }
 
+/* Чтения можно повторять; всё остальное — запись: блокируем повторные нажатия, пока сервер не ответил. */
+var READS = { t_bootstrap: 1, t_status: 1, s_dashboard: 1, s_openHomework: 1, t_getHomework: 1, t_getSubmission: 1, p_config: 1, t_scanDrive: 1, s_openCourseLesson: 1, p_openFree: 1 };
+var INFLIGHT = {}, busyN = 0;
+function busy(d) { busyN = Math.max(0, busyN + d); document.body.classList.toggle('busy', busyN > 0); }
 function call(action, payload) {
-  return new Promise(function (res, rej) {
+  var write = !READS[action];
+  var key = write ? action + '|' + JSON.stringify(payload || {}) : '';
+  if (key && INFLIGHT[key]) return INFLIGHT[key];
+  var pr = new Promise(function (res, rej) {
     var req = Object.assign({ action: action }, payload || {});
     if (S.token) req.token = S.token;
     if (S.code) req.code = S.code;
+    if (write) { req.op = Date.now().toString(36) + Math.random().toString(36).slice(2, 8); busy(1); }
     loading(1);
+    var fin = function () { loading(-1); if (write) { busy(-1); delete INFLIGHT[key]; } };
     var done = function (r) {
-      loading(-1);
+      fin();
       if (r && r.ok) return res(r.data);
       var e = (r && r.error) || 'Ошибка';
+      if (e === 'DUP') return;
       if (e === 'AUTH') { S.token = ''; store('tk', null); toast('Войдите заново', true); teacherLogin(); }
       rej(new Error(e));
     };
-    var offline = function () { loading(-1); rej(new Error('Нет связи с сервером. Проверь интернет и попробуй ещё раз.')); };
+    var offline = function () { fin(); rej(new Error('Нет связи с сервером. Проверь интернет и попробуй ещё раз.')); };
     if (window.API_URL) {
       // отдельный сайт: запрос к Apps Script как к API (text/plain — без лишних проверок браузера)
       fetch(window.API_URL, { method: 'POST', body: JSON.stringify(req), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow' })
@@ -688,7 +701,12 @@ function call(action, payload) {
       google.script.run.withSuccessHandler(done).withFailureHandler(offline).api(req);
     }
   });
+  if (key) INFLIGHT[key] = pr;
+  return pr;
 }
+/* Последние данные храним на устройстве: кабинет открывается сразу, а свежие данные подгружаются следом. */
+function saveBoot(k, d) { try { localStorage.setItem(k, JSON.stringify({ t: Date.now(), d: d })); } catch (e) { try { localStorage.removeItem(k); } catch (e2) {} } }
+function loadBoot(k, maxH) { try { var x = JSON.parse(localStorage.getItem(k) || 'null'); return x && Date.now() - x.t < (maxH || 72) * 3600000 ? x.d : null; } catch (e) { return null; } }
 
 function toast(msg, err) {
   var el = document.createElement('div');
@@ -1560,22 +1578,27 @@ function landing(err) {
 
 /* ======================= УЧЕНИК ======================= */
 function askPhone() {
-  var first = String(S.dash.student.name).split(' ')[0];
-  app.innerHTML = '<div class="login"><div class="logo">📱</div><h1>' + esc(first) + ', последний шаг</h1><p class="muted">Укажи свой номер телефона — дальше будешь входить по нему и своему коду.</p>' +
-    '<div class="card"><input id="myPhone" class="in" type="tel" inputmode="tel" autocomplete="tel" placeholder="8 900 000-00-00" style="font-size:22px;text-align:center">' +
+  var st = S.dash.student, needPhone = !st.hasPhone;
+  app.innerHTML = '<div class="login"><div class="logo">👋</div><h1>Давай познакомимся</h1><p class="muted">Это нужно один раз: ' + (needPhone ? 'имя, фамилия и номер телефона — дальше будешь входить по номеру и своему коду.' : 'проверь имя и фамилию — так тебя будет видеть преподаватель.') + '</p>' +
+    '<div class="card"><label class="f">Имя</label><input id="myFirst" class="in" autocomplete="given-name" value="' + esc(st.firstName || '') + '" style="font-size:18px">' +
+    '<label class="f">Фамилия</label><input id="myLast" class="in" autocomplete="family-name" value="' + esc(st.lastName || '') + '" style="font-size:18px">' +
+    (needPhone ? '<label class="f">Номер телефона</label><input id="myPhone" class="in" type="tel" inputmode="tel" autocomplete="tel" placeholder="8 900 000-00-00" style="font-size:18px">' : '') +
     '<button class="btn coral big" style="width:100%;margin-top:14px" data-a="savePhone">Сохранить и войти</button></div></div>';
-  $('#myPhone').focus();
-  $('#myPhone').onkeydown = function (e) { if (e.key === 'Enter') A.savePhone(); };
+  var f = $(st.firstName ? (st.lastName ? (needPhone ? '#myPhone' : '#myLast') : '#myLast') : '#myFirst'); if (f) f.focus();
+  $$('.login .in').forEach(function (x) { x.onkeydown = function (e) { if (e.key === 'Enter') A.savePhone(); }; });
 }
 
 function studentEnter(silent) {
   S.mode = 'student';
+  var cached = loadBoot('sdc_' + S.code, 24);
+  if (cached && cached.student && cached.student.hasPhone && !cached.student.needName) { try { S.dash = cached; applyTheme(cached.settings && cached.settings.theme); S.view = 'home'; renderStudent(); } catch (e) {} }
   call('s_dashboard').then(function (d) {
+    saveBoot('sdc_' + S.code, d);
     store('sc', S.code);
     S.dash = d;
     applyTheme(d.settings && d.settings.theme);
     S.view = 'home';
-    if (!d.student.hasPhone) return askPhone();
+    if (!d.student.hasPhone || d.student.needName) return askPhone();
     renderStudent();
   }).catch(function (e) {
     store('sc', null); S.code = '';
@@ -1872,11 +1895,14 @@ function teacherLogin() {
 
 function teacherLoad() {
   S.mode = 'teacher';
+  var cached = loadBoot('tbc');
+  if (cached && !S.d) { try { setData(cached); if (!S.view || S.view === 'home') S.view = 'today'; renderTeacher(); } catch (e) { S.d = null; } }
   return call('t_bootstrap').then(function (d) { setData(d); if (!S.view || S.view === 'home') S.view = 'today'; renderTeacher(); }).catch(fail);
 }
 
 function setData(d) {
   S.d = d;
+  saveBoot('tbc', d);
   applyTheme(d.settings && d.settings.theme);
   var ix = function (arr) { var m = {}; arr.forEach(function (x) { m[x.id] = x; }); return m; };
   S.ix = { st: ix(d.students), ls: ix(d.lessons), hw: ix(d.homeworks), j: ix(d.journal), sub: {} };
@@ -2804,10 +2830,13 @@ var A = {
     call('s_login', { phone: ph }).then(function () { store('ph', ph); studentEnter(); }).catch(function (e) { S.code = ''; landing(e.message); });
   },
   savePhone: function () {
-    var ph = $('#myPhone').value.trim();
-    call('s_setPhone', { phone: ph }).then(function () { store('ph', ph); S.dash.student.hasPhone = true; renderStudent(); toast('Номер сохранён'); }).catch(fail);
+    var ph = $('#myPhone') ? $('#myPhone').value.trim() : '';
+    call('s_setProfile', { firstName: $('#myFirst').value, lastName: $('#myLast').value, phone: ph }).then(function (d) {
+      if (ph) store('ph', ph);
+      S.dash.student = d.student; renderStudent(); toast('Сохранено');
+    }).catch(fail);
   },
-  studentLogout: function () { store('sc', null); S.code = ''; S.dash = null; landing(); },
+  studentLogout: function () { try { localStorage.removeItem('sdc_' + S.code); } catch (e) {} store('sc', null); S.code = ''; S.dash = null; landing(); },
   sTab: function (el) { S.tab = el.getAttribute('data-v'); renderStudent(); },
   openHw: function (el) { openStudentHw(el.getAttribute('data-id')); },
   backHome: function () {
@@ -2880,7 +2909,7 @@ var A = {
   doTeacherLogin: function () {
     call('t_login', { password: $('#pw').value, siteUrl: window.API_URL ? location.href.split(/[?#]/)[0] : '' }).then(function (r) { S.token = r.token; store('tk', r.token); S.view = 'today'; teacherLoad(); }).catch(fail);
   },
-  teacherLogout: function () { call('t_logout').catch(function () {}); store('tk', null); S.token = ''; landing(); },
+  teacherLogout: function () { call('t_logout').catch(function () {}); try { localStorage.removeItem('tbc'); } catch (e) {} store('tk', null); S.token = ''; landing(); },
   go: function (el, ev) { if (ev) ev.preventDefault(); closeModal(); S.view = el.getAttribute('data-v'); renderTeacher(); window.scrollTo(0, 0); },
   week: function (el) { var v = Number(el.getAttribute('data-v')); S.f.week = v ? addDays(S.f.week || weekStart(tToday_()), v) : weekStart(tToday_()); renderTeacher(); },
   newSlot: function (el) { slotForm({ kind: el.getAttribute('data-k'), duration: 60, studentIds: [] }); },
