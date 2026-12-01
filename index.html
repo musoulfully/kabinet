@@ -192,6 +192,9 @@ label.f{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px;font-w
 .tnum{display:inline-flex;min-width:32px;height:32px;padding:0 8px;border-radius:10px;background:linear-gradient(135deg,var(--pri),var(--pri2));color:#fff;font-weight:700;align-items:center;justify-content:center;margin-right:8px;font-family:var(--fh);font-size:14px}
 .task .ttext{font-size:17px;line-height:2.1;margin:6px 0 8px}
 .task img.timg{max-width:100%;border-radius:10px;border:1px solid var(--line);margin:6px 0}
+.sys{display:inline-flex;align-items:stretch;vertical-align:middle;margin:4px 6px 4px 2px}
+.sys-b{width:11px;margin-right:6px;flex:none;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 100' preserveAspectRatio='none'%3E%3Cpath d='M11 1 C5 1 6 8 6 22 L6 40 C6 47 4 49 1 50 C4 51 6 53 6 60 L6 78 C6 92 5 99 11 99' fill='none' stroke='%23222' stroke-width='1.6' vector-effect='non-scaling-stroke'/%3E%3C/svg%3E") no-repeat center/100% 100%}
+.sys-r{display:flex;flex-direction:column;justify-content:center;gap:3px;line-height:1.45;padding:2px 0;white-space:nowrap}
 .fr{display:inline-flex;flex-direction:column;vertical-align:middle;text-align:center;line-height:1.05;margin:0 2px;font-size:.92em}
 .fr>span:first-child{border-bottom:1.5px solid currentColor;padding:0 3px}
 .fr>span:last-child{padding:0 3px}
@@ -754,7 +757,16 @@ function fracGroups(s) {
   }
   return out;
 }
+/* Система: {|x − y = 2; x^2 + y^2 = 10|} → строки одна под другой с фигурной скобкой */
 function mathFmt(raw) {
+  return String(raw == null ? '' : raw).split(/(\{\|[\s\S]+?\|\})/).map(function (p) {
+    var m = p.match(/^\{\|([\s\S]+?)\|\}$/);
+    if (!m) return mathFmt1(p);
+    return '<span class="sys"><span class="sys-b"></span><span class="sys-r">' +
+      m[1].split(/;|\n/).map(function (r) { return r.trim() ? '<span>' + mathFmt1(r.trim()) + '</span>' : ''; }).join('') + '</span></span>';
+  }).join('');
+}
+function mathFmt1(raw) {
   var s = fracGroups(esc(raw));
   s = s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
   s = s.replace(/([0-9a-zA-Z)])\^(\{[^}]*\}|-?\d+|[a-zA-Z])/g, function (m, b, e) { return b + '<sup>' + e.replace(/[{}]/g, '') + '</sup>'; });
